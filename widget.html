@@ -1,0 +1,1981 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="https://unpkg.com/jsts@2.12.1/dist/jsts.min.js"></script>
+  <script src="https://docs.getgrist.com/grist-plugin-api.js"></script>
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      font-family: "Marianne", Arial, sans-serif;
+      color: #08306B;
+    }
+    #main {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100vh;
+    }
+    
+    #graph {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+    }
+
+    #chart {
+        flex: 1;
+        min-height: 0;
+    }
+
+    #legend {
+      width: 180px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      justify-content: flex-start;
+    }
+    #legend.hidden {
+      display: none !important;
+    }
+    .legend-point-floating {
+      position: absolute;
+      bottom: 20px;
+      right: 20px;
+      z-index: 10;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 6px 10px;
+      flex-direction: column;   /* ← ajouté : empile les enfants verticalement */
+    }
+    /* Le conteneur principal à gauche */
+    #sidebar {
+      position: fixed;
+      top: 10px; /* Aligné sur le haut du layout */
+      left: 20px;
+      z-index: 10000;
+      
+      /* On force la barre à faire exactement la même hauteur que le bloc #main */
+      /* Si #main prend tout l'écran, tu peux mettre height: calc(100vh - 30px); */
+      height: 95vh; /* Ajuste ce pourcentage (ou une valeur en px) selon la hauteur réelle de ton #main */
+      
+      /* Flexbox vertical */
+      display: flex;
+      flex-direction: column;
+      align-items: left;
+      
+      /* RÉPARTITION : Pousse la caméra en haut, les options en bas, le texte au milieu */
+      justify-content: space-between; 
+      
+      width: 100px;
+    }
+
+    /* Style des boutons (inchangé) */
+    #cameraBtn, #togglePanel {
+      width: 48px;
+      height: 48px;
+      background: none;
+      border: none;
+      font-size: 22px;
+      cursor: pointer;
+      flex-shrink: 0; /* Empêche les boutons de se déformer si la hauteur est petite */
+    }
+
+    #info {
+      position: absolute;
+      background: orange;
+      top: 60px;
+      left: 200px;
+      border: none;
+      font-size: 22px;
+    }
+
+   
+   
+    /* PANEL LATÉRAL */
+    #sidePanel {
+      position: fixed;
+      top: 0;
+      right: 0;
+
+      width: 280px;
+      height: 100vh;
+
+      background: white;
+      box-shadow: -3px 0 15px rgba(0,0,0,0.2);
+
+      transform: translateX(0);
+      transition: transform 0.25s ease;
+
+      z-index: 9999;
+
+      display: flex;
+      flex-direction: column;
+
+      overflow: hidden;
+    }
+
+    /* panneau caché */
+    #sidePanel.hidden {
+      transform: translateX(100%);
+    }
+
+    /* HEADER */
+    .panel-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 6px;
+      border-bottom: 1px solid #ddd;
+    }
+
+    /* CONTENU */
+    .panel-content {
+      flex: 1;
+      overflow-y: auto;
+
+      padding: 10px;
+
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .panel-content label, .switch-container label {
+      font-size: 10px;
+      font-weight: 400;
+    }
+    .panel-content::-webkit-scrollbar {
+      width: 8px;
+    }
+
+    .panel-content::-webkit-scrollbar-track {
+      background: #f1f1f1;
+    }
+
+    .panel-content::-webkit-scrollbar-thumb {
+      background: #bbb;
+      border-radius: 4px;
+    }
+
+    .panel-content::-webkit-scrollbar-thumb:hover {
+      background: #999;
+    }
+
+    /* bouton fermer */
+    #closePanel {
+      border: none;
+      background: none;
+      font-size: 18px;
+      cursor: pointer;
+    }
+
+    #legend {
+      width: 150px;
+      padding: 10px;
+     // border-left: 1px solid #ddd;
+      display: flex;
+      flex-direction: column;
+      //align-items: center;
+      justify-content: center; /* vertical */
+    }
+    /* Titre */
+    .legend-titre {
+        font-size: 14px;
+        font-weight: 600;
+        margin-bottom: 8px;
+        text-align: center;
+    }
+
+    /* Conteneur de la légende */
+    .legend-list {
+        max-height: 300px;          /* hauteur maximale souhaitée */
+        overflow-y: auto;           /* barre de défilement verticale si dépassement */
+        padding-right: 4px;         /* espace pour la barre de défilement */
+    }
+
+    /* Items de légende */
+    .legend-item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-top: 8px;            /* espacement plus compact */
+        width: fit-content;
+    }
+
+    .legend-text {
+        font-size: 10px;
+        font-weight: 400;
+    }
+    /* Texte des options */
+   /* .options-text {
+        font-size: 8px;
+        font-weight: 400;
+    }*/
+
+    /* Couleurs et points */
+    .legend-color,
+    .legend-point {
+        width: 16px;
+        height: 16px;
+        flex-shrink: 0;
+    }
+    .legend-color {
+        border: 1px solid #666;
+    }
+    .legend-point {
+        border-radius: 50%;
+    }
+   /* .legend-text {
+      font-size: 10px;
+      font-weight: 400;
+    }
+
+    .legend-color {
+      width: 16px;
+      height: 16px;
+      border: 1px solid #666;
+      flex-shrink: 0;
+    }
+    .legend-point {
+      width: 16px;
+      height: 16px; 
+      border-radius: 50%;
+      flex-shrink: 0;
+    }*/
+    .js-plotly-plot .modebar {
+      top: 40px !important;   /* décale vers le bas */
+      right: 50px !important;
+    }
+    .color-row {
+      display: grid;
+      grid-template-columns: 130px 44px;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+
+    .color-row > :first-child {
+      width: auto;
+    }
+    .color-row, .checkbox-row {
+    display: grid;
+    grid-template-columns: 1fr auto;   /* texte à gauche, contrôle à droite */
+    align-items: center;                /* alignement vertical */
+    gap: 8px;                           /* espace horizontal */
+    margin-bottom: 8px;
+    }
+    /* Alignement du contrôle (color picker ou switch) */
+    .color-row input[type="color"], .color-row .switch, .checkbox-row .switch {
+    justify-self: end;                 /* pousse le contrôle à droite */
+    margin-right: 10px;
+    }
+   
+    
+    #textColorPicker, #textColorPickerEPCI, #lineColorPicker, #pointColorPicker, #pointColorPickerEPCI, #pointColorPickerMairies {
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      border: 2px solid #ccc;
+    }
+    #pointColorPicker, #pointColorPickerEPCI, #pointColorPickerMairies {
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .separator {
+      border: 0;
+      border-top: 1px solid #d9d9d9; /* gris clair */
+      margin: 8px 0;
+    }
+    .slider-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    #fontSizeSlider, #fontSizeSliderEPCI {
+        flex: 1;
+    }
+
+    #fontSizeValue, #fontSizeValueEPCI {
+        min-width: 25px;
+    }
+
+    .switch-container {
+        display: flex;
+        align-items: center;
+        gap: 20px;
+        margin-top: 8px;
+    }
+
+    .switch {
+        position: relative;
+        display: inline-block;
+        width: 44px;
+        height: 24px;
+        margin-left: 0px;
+    }
+  
+
+    .switch input {
+        opacity: 0;
+        width: 0;
+        height: 0;
+    }
+
+    .slider {
+        position: absolute;
+        inset: 0;
+        cursor: pointer;
+        background-color: #ccc;
+        border-radius: 24px;
+        transition: .2s;
+    }
+
+    .slider:before {
+        content: "";
+        position: absolute;
+        height: 18px;
+        width: 18px;
+        left: 3px;
+        bottom: 3px;
+        background: white;
+        border-radius: 50%;
+        transition: .2s;
+    }
+
+    input:checked + .slider {
+        background-color: #2196F3;
+    }
+
+    input:checked + .slider:before {
+        transform: translateX(20px);
+    }
+    .font-size-control {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+    }
+    .options-text { 
+        color: #08306B !important; /* Force la couleur bleu foncé au cas où un autre style l'écrase */
+        font-size: 10px; 
+        min-width: 24px; 
+        flex-shrink: 0; 
+        display: inline-block; /* Assure que la largeur minimale est respectée */
+    }
+    .font-size-control label {
+        white-space: nowrap;
+        flex: 1;
+    }
+
+    .font-size-control input[type="range"] {
+        flex: 2;
+        min-width: 50px;
+    }
+
+    .titre {
+      font-size: 18px;
+      text-align: center;
+      margin: 0;
+      padding-top: 6px;
+      flex: 0 0 auto;
+    }
+
+    .notOwner { 
+      font-size: 10px;
+      text-align: center;
+      font-style: italic;
+    }
+
+    #showChoropletheDetails, #showCommuneTextDetails, #showMairiePointDetails,  #showEPCITextDetails , #showCommunePointDetails, #showEPCIPointDetails  {
+        margin-left: 0.8rem;
+    }
+    .hidden { display:none; }
+  </style>
+</head>
+
+<body>
+<div id="main">
+  <div id="info"></div>
+  <div class="titre" id="titre"></div>
+  <div id="graph">
+    <div id="chart"></div>
+    <div id="legend"></div>
+  </div>
+</div>
+<div id="sidebar">
+  <button id="cameraBtn" title="Exporter la carte">📷</button> 
+  
+  <button id="togglePanel" title="Options">⚙️</button>
+</div>
+<div id="sidePanel" class="hidden">
+
+  <div class="panel-header">
+    <b>Options</b>
+    <button id="closePanel">✕</button>
+  </div>
+
+  <div class="panel-content">
+    <select id="territoireSelect"></select>
+    <div class="checkbox-row">
+      <label>
+          <input type="checkbox" id="showChoropletheValue" >
+          Afficher la choroplèthe
+      </label>
+    </div>
+    <div id="showChoropletheDetails">
+      <div class="color-row">
+        <label for="lineColorPicker">Couleur des lignes :</label>
+        <input type="color" id="lineColorPicker" value="#000000">
+      </div>
+      <div class="font-size-control">
+        <label for="lineWidthSlider">Épaisseur de la ligne :</label>
+        <input type="range" id="lineWidthSlider" min="0" max="30" value="1">
+        <span id="lineWidthValue" class="options-text">1</span>
+      </div>
+      <div class="checkbox-row" style="margin-top: 8px; ">
+        <label>
+            <input type="checkbox" id="showHoverInfo" >
+            Montrer les informations au survol
+        </label>
+      </div>
+      
+    </div>
+    <hr class="separator">
+    <b>Communes</b>
+    <div class="checkbox-row">
+      <label>
+          <input type="checkbox" id="showTextValue">
+          Afficher le nom des communes
+      </label>
+    </div>
+    <div id="showCommuneTextDetails">
+      <div class="checkbox-row">
+        <label>
+            <input type="checkbox" id="showTextValueAtMairies" >
+            À l'emplacement de la mairie
+        </label>
+      </div>
+      <div class="font-size-control">
+          <label for="fontSizeSlider">Taille du texte :</label>
+          <input type="range" id="fontSizeSlider" min="6" max="30" value="12">
+          <span id="fontSizeValue" class="options-text">12</span>
+      </div>
+      <div class="color-row">
+          <label for="textColorPicker">Couleur du texte :</label>
+          <input type="color" id="textColorPicker" value="#000000">
+      </div>
+    </div>
+    <div class="checkbox-row">
+      <label>
+          <input type="checkbox" id="showPointsValue">
+          Afficher les points des communes <br/>(centre de la commune, taille en fonction de "ValeurPointCommune")
+      </label>
+    </div>
+    <div id="showCommunePointDetails">
+      <div class="checkbox-row">
+        <label>
+            <input type="checkbox" id="showPointValueMairies" >
+            À l'emplacement de la mairie
+        </label>
+      </div>
+      <div class="font-size-control">
+          <label for="pointSizeSlider">Taille du point :</label>
+          <input type="range" id="pointSizeSlider" min="1" max="6" value="3">
+          <span id="pointSizeValue" class="options-text">12</span>
+      </div>
+      <div class="color-row">
+          <label for="pointColorPicker">Couleur des points :</label>
+          <input type="color" id="pointColorPicker" value="#000000">
+      </div>
+    </div>
+    <div class="checkbox-row">
+      <label>
+          <input type="checkbox" id="showPointsValueMairies" >
+          Afficher les points des mairies <br/>(emplacement de la mairie, valeur fixe)
+      </label>
+    </div>
+    <div id="showMairiePointDetails">
+      <div class="font-size-control">
+          <label for="pointSizeSliderMairies">Taille du point :</label>
+          <input type="range" id="pointSizeSliderMairies" min="1" max="6" value="3">
+          <span id="pointSizeValueMairies" class="options-text">12</span>
+      </div>
+      <div class="color-row">
+          <label for="pointColorPickerMairies">Couleur des points :</label>
+          <input type="color" id="pointColorPickerMairies" value="#000000">
+      </div>
+    </div>
+    <hr class="separator">
+    <b>Regroupements</b> 
+     <div class="checkbox-row">
+      <label>
+          <input type="checkbox" id="showTextValueEPCI" >
+          Afficher le nom des EPCI
+      </label>
+    </div>
+    <div id="showEPCITextDetails" >
+      <div class="font-size-control">
+          <label for="fontSizeSliderEPCI">Taille du texte :</label>
+          <input type="range" id="fontSizeSliderEPCI" min="6" max="30" value="12">
+          <span id="fontSizeValueEPCI" class="options-text">12</span>
+      </div>
+      <div class="color-row">
+          <label for="textColorPickerEPCI">Couleur du texte :</label>
+          <input type="color" id="textColorPickerEPCI" value="#000000">
+      </div>
+    </div>
+    <div class="checkbox-row">
+      <label for="showPointsValueEPCI">
+          <input type="checkbox" id="showPointsValueEPCI" >
+          Afficher les points des EPCI  <br/>(centre de l'EPCI, taille en fonction de "ValeurPointEPCI")
+      </label>
+    </div>
+    <div id="showEPCIPointDetails">
+      <div class="font-size-control">
+          <label for="pointSizeSliderEPCI">Taille du point :</label>
+          <input type="range" id="pointSizeSliderEPCI" min="1" max="6" value="3">
+          <span id="pointSizeValueEPCI" class="options-text">12</span>
+      </div>
+      <div class="color-row">
+          <label for="pointColorPickerEPCI">Couleur des points :</label>
+          <input type="color" id="pointColorPickerEPCI" value="#000000">
+      </div>
+    </div>
+    <hr class="separator">
+    
+    <div class="color-row" >
+      <span class="options-text">Afficher le fond</span>
+      <label class="switch">
+          <input type="checkbox" id="showMap">
+          <span class="slider"></span>
+      </label>
+    </div>   
+    <div class="color-row" >
+      <span class="options-text">Utiliser la carte DGOM</span>
+      <label class="switch">
+          <input type="checkbox" id="DGOMMap">
+          <span class="slider"></span>
+      </label>
+    </div>  
+    <div class="checkbox-row">
+      <span class="options-text">Montrer la géographie <br/>(nom des îles ou nom des territoires en vue France entière)</span>
+      <label class="switch">
+          <input type="checkbox" id="showGeo">
+          <span class="slider"></span>
+      </label>
+    </div> 
+    <hr class="separator">
+    <button id="saveMetricBtn">
+      Enregistrer dans la métrique
+    </button>
+    <span id="notOwner" class="notOwner" >Vous n'avez pas la permission d'enregistrer d'options sur cette métrique</span>
+
+  </div>
+
+</div>
+<script>
+grist.ready({
+  requiredAccess: 'full',
+  requiredColumns: [
+    { name: "Metrique", type: "Any", title: "Métrique" },
+    { name: "indId1", type: "Int", title: "IndicateurId1" },
+    { name: "indId2", type: "Int", title: "IndicateurId2" },
+    { name: "indId3", type: "Int", title: "IndicateurId3" },
+    { name: "TitreLegende", type: "Any", title: "Titre de la légende" },
+    { name: "EPCIestLaLegende", type: "Bool", title: "EPCIestLaLegende" },
+    { name: "AfficherChoroplethe", type: "Bool", title: "Afficher Choroplèthe" },
+    
+    { name: "AfficherNomCommunes", type: "Bool", title: "Afficher Nom Communes" },
+    { name: "AfficherNomMairies", type: "Bool", title: "Afficher Nom Mairies" },
+    { name: "AfficherNomEPCI", type: "Bool", title: "Afficher Nom EPCI" },
+    
+    { name: "AfficherPointsCommunes", type: "Bool", title: "Afficher Points Communes" },
+    { name: "DimensionPtCommunes", type: "Any", title: "Dimension Points Communes" },
+    { name: "AfficherPointsMairies", type: "Bool", title: "Afficher Points Mairies" },
+    { name: "AfficherPointsEPCI", type: "Bool", title: "Afficher Points EPCI" },
+    { name: "DimensionPtEPCI", type: "Any", title: "Dimension Points EPCI" },
+    
+    { name: "Type", type: "Any", title: "Type" },
+    { name: "Seuil1", type: "Numeric", title: "Seuil 1" },
+    { name: "Seuil2", type: "Numeric", title: "Seuil 2" },
+    { name: "Seuil3", type: "Numeric", title: "Seuil 3" },
+    { name: "Seuil4", type: "Numeric", title: "Seuil 4" },
+    { name: "CouleurCategories", type: "Any", title: "Couleurs" },
+    { name: "NomCategories", type: "Any", title: "Noms" },
+    
+    { name: "TailleTexteCommunes", type: "Numeric", title: "Taille Texte Communes" },
+    { name: "CouleurTexteCommunes", type: "Any", title: "Couleur Texte Communes" },
+    { name: "TaillePointCommunes", type: "Numeric", title: "Taille Point Communes" },
+    { name: "CouleurPointCommunes", type: "Any", title: "Couleur Point Communes" },
+    { name: "AfficherPointCommuneALaMairie", type: "Bool", title: "Afficher Point Commune à la Mairie" },
+    
+    { name: "TaillePointMairies", type: "Numeric", title: "Taille Point Mairies" },
+    { name: "CouleurPointMairies", type: "Any", title: "Couleur Point Mairies" },
+    
+    { name: "TailleTexteEPCI", type: "Numeric", title: "Taille Texte EPCI" },
+    { name: "CouleurTexteEPCI", type: "Any", title: "Couleur Texte EPCI" },
+    { name: "TaillePointEPCI", type: "Numeric", title: "Taille Point EPCI" },
+    { name: "CouleurPointEPCI", type: "Any", title: "Couleur Point EPCI" },
+    
+    { name: "CouleurLigne", type: "Any", title: "Couleur Ligne" },
+    { name: "EpaisseurLigne", type: "Numeric", title: "Epaisseur Ligne" },
+    { name: "SurvolCarte", type: "Bool", title: "Infos au survol" },
+    { name: "MontrerLeFond", type: "Bool", title: "Montrer le Fond" },
+    { name: "CarteDGOM", type: "Bool", title: "Carte DGOM" },
+    { name: "Entite", type: "Any", title: "Entité" },
+    { name: "AfficherGeographie", type: "Bool", title: "Afficher Géographie" }
+  ]
+});
+
+let token;
+let baseUrl;
+let territoire;
+let franceAll = false;
+let dataRecords = [];
+let territoireRows = [];
+let stMartinId;
+let stBarthId;
+let select = document.getElementById("territoireSelect");
+let pendingSelectedValue = null;
+let metrique;
+let metriqueNom;
+let titreLegende;
+let EPCIestLaLegende;
+let showChoroplethe;
+let showText;
+let showTextAtMairies;
+let showPointsAtMairies;
+let showTextEPCI;
+let showPoints ;
+let textPointsUnit ;
+let showPointsMairie ;
+let showPointsEPCI ;
+let showGeo ;
+let textPointsUnitEPCI ;
+let metriqueType;
+let metriqueSeuil1;
+let metriqueSeuil2;
+let metriqueSeuil3;
+let metriqueSeuil4;
+let metriqueCouleurCat;
+let metriqueNomCat;
+let textSize = 12;
+let textSizeEPCI = 12;
+let textColor = "#000000";
+let textColorEPCI = "#000000";
+let lineColor;
+let lineWidth;
+let showHoverInfo;
+let pointColor = "#000000";
+let pointColorEPCI = "#000000";
+let toolbarVisible = true;
+let showMap = false;
+let DGOMMap = false;
+let sidePanel = false;
+let entiteId = 0;
+let role = "";
+let dernierTerritoireAffiche = null;
+
+const couleurFond = '#c0c0c0'
+const showChoropletheValue = document.getElementById("showChoropletheValue");
+const lineColorPicker = document.getElementById("lineColorPicker");
+const lineWidthSlider = document.getElementById("lineWidthSlider");
+const lineWidthValue = document.getElementById("lineWidthValue");
+const showHoverInfoValue = document.getElementById("showHoverInfo");
+
+const showTextValue = document.getElementById("showTextValue");
+const showTextValueAtMairies = document.getElementById("showTextValueAtMairies");
+const showPointValueMairies = document.getElementById("showPointValueMairies");
+
+const showTextValueEPCI = document.getElementById("showTextValueEPCI");
+
+const showPointsValue = document.getElementById("showPointsValue");
+const showPointsValueMairie = document.getElementById("showPointsValueMairie");
+const showPointsValueEPCI = document.getElementById("showPointsValueEPCI");
+
+const showGeoSwitch = document.getElementById("showGeo");
+
+const fontSizeSlider = document.getElementById("fontSizeSlider");
+const fontSizeValue = document.getElementById("fontSizeValue");
+const textColorPicker = document.getElementById("textColorPicker");
+
+const fontSizeSliderMairie = document.getElementById("fontSizeSliderMairie");
+const fontSizeValueMairie = document.getElementById("fontSizeValueMairie");
+const textColorPickerMairie = document.getElementById("textColorPickerMairie");
+
+const fontSizeSliderEPCI = document.getElementById("fontSizeSliderEPCI");
+const fontSizeValueEPCI = document.getElementById("fontSizeValueEPCI");
+const textColorPickerEPCI = document.getElementById("textColorPickerEPCI");
+
+const pointColorPicker = document.getElementById("pointColorPicker");
+const pointColorPickerMairie = document.getElementById("pointColorPickerMairie");
+const pointColorPickerEPCI = document.getElementById("pointColorPickerEPCI");
+
+const pointSizeSlider = document.getElementById("pointSizeSlider");
+const pointSizeValue = document.getElementById("pointSizeValue");
+const pointSizeSliderMairie = document.getElementById("pointSizeSliderMairie");
+const pointSizeValueMairie = document.getElementById("pointSizeValueMairie");
+const pointSizeSliderEPCI = document.getElementById("pointSizeSliderEPCI");
+const pointSizeValueEPCI = document.getElementById("pointSizeValueEPCI");
+
+const showMapSwitch = document.getElementById("showMap");
+const DGOMMapSwitch = document.getElementById("DGOMMap");
+const panel = document.getElementById("sidePanel");
+const openBtn = document.getElementById("togglePanel");
+const closeBtn = document.getElementById("closePanel");
+
+
+syncShowMap();
+// Mise à jour à chaque changement de l’état de DGOMMap
+DGOMMapSwitch.addEventListener('change', syncShowMap);
+openBtn.addEventListener("click", () => {
+  const hidden = panel.classList.toggle("hidden");
+  openBtn.text = hidden ? "Ouvrir les options" : "Fermer les options";
+});
+
+closeBtn.addEventListener("click", () => {
+  panel.classList.add("hidden");
+});
+window.addEventListener("resize", () => {
+  Plotly.Plots.resize(document.getElementById("chart"));
+});
+
+document.getElementById("cameraBtn").addEventListener("click", async () => {
+  const chartDiv = document.getElementById("chart");
+  const target = document.getElementById("main");
+
+  try {
+    // 1. On demande à Plotly de générer l'image PNG de la carte seule
+    const plotlyImageData = await Plotly.toImage(chartDiv, {
+      format: 'png',
+      width: chartDiv.offsetWidth,
+      height: chartDiv.offsetHeight,
+      imageDataOnly: false
+    });
+
+    // 2. On crée l'image temporaire
+    const tempImg = document.createElement('img');
+    tempImg.src = plotlyImageData;
+    tempImg.style.width = '100%';
+    tempImg.style.height = '100%';
+    tempImg.style.position = 'absolute'; // On la positionne par-dessus
+    tempImg.style.top = '0';
+    tempImg.style.left = '0';
+    tempImg.style.zIndex = '100'; // Devant le graphique
+    tempImg.id = 'temp-plotly-img';
+
+    // On s'assure que le container sait accueillir l'absolute
+    const originalPosition = chartDiv.style.position;
+    if (!originalPosition || originalPosition === 'static') {
+      chartDiv.style.position = 'relative';
+    }
+
+    // 3. On AJOUTE l'image par-dessus et on cache le vrai graphique proprement
+    // (On ne touche PAS au innerHTML, on cache juste les éléments internes de Plotly)
+    const plotlyMainSvg = chartDiv.querySelector('.js-plotly-plot');
+    if (plotlyMainSvg) plotlyMainSvg.style.visibility = 'hidden'; 
+    chartDiv.appendChild(tempImg);
+
+    // 4. On laisse un tout petit délai pour le DOM
+    await new Promise(resolve => setTimeout(resolve, 100));
+
+    // Capture html2canvas
+    const canvas = await html2canvas(target, {
+      backgroundColor: "#ffffff",
+      scale: 1,
+      useCORS: true,
+      allowTaint: true
+    });
+
+    // 5. RESTAURATION : On retire l'image et on réaffiche le Plotly intact
+    const imgToRemove = document.getElementById('temp-plotly-img');
+    if (imgToRemove) imgToRemove.remove();
+    
+    if (plotlyMainSvg) plotlyMainSvg.style.visibility = 'visible';
+    chartDiv.style.position = originalPosition;
+
+    // Optionnel mais recommandé pour rafraîchir le layout de la carte
+    Plotly.Plots.resize(chartDiv);
+
+    // 6. Téléchargement
+    const image = canvas.toDataURL("image/png");
+    const imageName = "Carte-" + metriqueNom + "-" + territoire + ".png";
+    downloadImage(image, imageName);
+
+  } catch (error) {
+    console.error("Erreur lors de l'export :", error);
+  }
+});
+
+async function loadGeoJson(geoJsonCell) {
+  const attachments =
+  await grist.docApi.fetchTable("_grist_Attachments");
+  try {
+    const attachmentId = geoJsonCell[1];
+        const url = `${baseUrl}/attachments/${attachmentId}/download?auth=${token}`;
+        const response = await fetch(url);
+
+        const geojson = await response.json();
+
+        return geojson;
+        
+      } catch (error) {
+        console.error("Error downloading or encoding image:", error);
+      }
+}
+
+async function initMetrique() {
+  metriqueNom = metrique.Nom ;
+  titreLegende = metrique.TitreLegende
+  EPCIestLaLegende = metrique.EPCIestLaLegende;
+  showChoroplethe = metrique.AfficherChoroplethe ;
+
+  showText = metrique.AfficherNomCommunes ;
+  showTextAtMairies = metrique.AfficherNomCommunesALaMairie ;
+  showTextEPCI = metrique.AfficherNomEPCI ;
+
+  showPoints = metrique.AfficherPointsCommunes ;
+  textPointsUnit = metrique.DimensionPtCommunes ;
+  showPointsAtMairies = metrique.AfficherPointCommuneALaMairie;
+
+  showPointsMairies = metrique.AfficherPointsMairies ;  
+
+  showPointsEPCI = metrique.AfficherPointsEPCI ;
+  textPointsUnitEPCI = metrique.DimensionPtEPCI ; 
+
+  showGeo = metrique.AfficherGeographie ;
+  metriqueType = metrique.Type ;
+  metriqueSeuil1 = metrique.Seuil1 ;
+  metriqueSeuil2 = metrique.Seuil2 ;
+  metriqueSeuil3 = metrique.Seuil3 ;
+  metriqueSeuil4 = metrique.Seuil4 ;
+  metriqueCouleurCat = metrique.CouleurCategories ;
+  metriqueNomCat = metrique.NomCategories ;
+
+  textSize = metrique.TailleTexteCommunes ?? 12;
+  textColor = metrique.CouleurTexteCommunes ?? "#000000";
+  pointSize = metrique.TaillePointCommunes ?? 1;
+  pointColor = metrique.CouleurPointCommunes ?? "#000000";
+
+  pointSizeMairies = metrique.TaillePointMairies ?? 1;
+  pointColorMairies = metrique.CouleurPointMairies ?? "#000000";
+
+  textSizeEPCI = metrique.TailleTexteEPCI ?? 12;
+  textColorEPCI = metrique.CouleurTexteEPCI ?? "#000000";
+  pointSizeEPCI = metrique.TaillePointEPCI ?? 1;
+  pointColorEPCI = metrique.CouleurPointEPCI ?? "#000000";
+
+  lineColor = metrique.CouleurLigne ?? "#000000";
+  lineWidth = metrique.EpaisseurLigne ?? 1;
+  showHoverInfo = metrique.SurvolCarte ?? 1;
+  showMap = metrique.MontrerLeFond ?? false;
+  DGOMMap = metrique.CarteDGOM ?? false;
+  entiteMetrique = metrique.Entite;
+      
+  showChoropletheValue.checked = showChoroplethe;
+  showTextValue.checked = showText;
+  showTextValueAtMairies.checked = showTextAtMairies;
+  showPointValueMairies.checked = showPointsAtMairies;
+  showTextValueEPCI.checked = showTextEPCI;
+
+  showPointsValue.checked = showPoints;
+  showPointsValueMairies.checked = showPointsMairies;
+  showPointsValueEPCI.checked = showPointsEPCI;
+      
+  fontSizeSlider.value = textSize;
+  fontSizeValue.textContent = textSize;
+
+  fontSizeSliderEPCI.value = textSizeEPCI;
+  fontSizeValueEPCI.textContent = textSizeEPCI;
+      
+  textColorPicker.value = textColor;
+  textColorPickerEPCI.value = textColorEPCI;
+
+  pointColorPicker.value = pointColor;
+  pointSizeSlider.value = pointSize;
+  pointSizeValue.textContent = pointSize;
+
+  pointColorPickerMairies.value = pointColorMairies;
+  pointSizeSliderMairies.value = pointSizeMairies;
+  pointSizeValueMairies.textContent = pointSizeMairies;
+
+  pointColorPickerEPCI.value = pointColorEPCI;
+  pointSizeSliderEPCI.value = pointSizeEPCI;
+  pointSizeValueEPCI.textContent = pointSizeEPCI;
+
+  lineColorPicker.value = lineColor;
+  lineWidthSlider.value = lineWidth;
+  showHoverInfoValue.checked = showHoverInfo;
+  showGeoSwitch.checked = showGeo;
+  showMapSwitch.checked = showMap;
+  DGOMMapSwitch.checked = DGOMMap;
+
+  const saveMetricBtn = document.getElementById("saveMetricBtn");
+
+  if (entiteId === metrique.entite || role === "Admin") {
+    saveMetricBtn.style.display = "block"; // ou "" selon ton CSS
+    document.getElementById("notOwner").style.display = "none";          
+  } else {
+    saveMetricBtn.style.display = "none";
+    document.getElementById("notOwner").style.display = "block";
+  }
+      
+  document.getElementById("showChoropletheDetails").classList.toggle('hidden', !showChoroplethe);  
+  document.getElementById("showCommuneTextDetails").classList.toggle('hidden', !showText);  
+  document.getElementById("showEPCITextDetails").classList.toggle('hidden', !showTextEPCI);  
+  document.getElementById("showCommunePointDetails").classList.toggle('hidden', !showPoints);  
+  document.getElementById("showMairiePointDetails").classList.toggle('hidden', !showPointsMairies);  
+  document.getElementById("showEPCIPointDetails").classList.toggle('hidden', !showPointsEPCI);
+
+  syncShowMap();   
+}
+let initDone = false;
+async function init() {
+  await getUtilisateur();    
+  // Get token ONCE
+  ({ token, baseUrl } =
+    await grist.docApi.getAccessToken({
+      readOnly: true
+    }));
+  if (initDone) return;   // ← ne refait pas les écouteurs ni le select
+  initDone = true;
+
+  const ref = await grist.docApi.fetchTable("RefTerritoires");
+ 
+  territoireRows =
+    ref.id.map((_, i) => ({
+      territoire: ref.Nom[i],
+      territoireId: ref.id[i],
+      geoJson: ref.GeoJson[i],
+      geoJsonDGOM: ref.GeoJsonDGOM[i],
+      estFranceAll: ref.estFranceAll[i],
+      dansFranceAll: ref.dansFranceAll[i],
+      latCentreCarte: ref.LatCentreCarte[i],
+      longCentreCarte: ref.LongCentreCarte[i],
+      zoomCarte: ref.ZoomCarte[i],
+      latCentreCarteDGOM: ref.LatCentreCarteDGOM[i],
+      longCentreCarteDGOM: ref.LongCentreCarteDGOM[i],
+      zoomCarteDGOM: ref.ZoomCarteDGOM[i],
+      latDGOM2: ref.latDGOM2[i],
+      longDGOM2: ref.longDGOM2[i],
+      latDGOM2v: ref.latDGOM2v[i],
+      longDGOM2v: ref.longDGOM2v[i],
+      libelle: ref.libelle[i],
+      tailleLibelle: ref.tailleLibelle[i],
+      couleurLibelle: ref.couleurLibelle[i],
+      code_insee: ref.code_insee[i],
+      codes_insee_communes: ref.codes_insee_communes[i],
+    })); 
+  //console.log("territoireRows",territoireRows)
+  territoireRows.forEach(row => {
+    if (row.code_insee == '978') { stMartinId = row.territoireId;}
+    if (row.code_insee == '977') { stBarthId = row.territoireId;}
+    const option =  document.createElement("option");
+    if (row.geoJson) {
+      option.value = row.territoire;
+      option.textContent = row.territoire;
+      select.appendChild(option);
+    }
+  });
+  applySavedValue();
+  select.addEventListener('change', (event) => {
+      const selectedValue = event.target.value;
+
+      refreshMap(true)
+      // Enregistre la valeur sous la clé 'selectedView'
+      grist.setOption('selectedView', selectedValue);
+    });
+    showChoropletheValue.addEventListener("change", (e) => { 
+      showChoroplethe = e.target.checked ;
+      document.getElementById("showChoropletheDetails").classList.toggle('hidden', !showChoroplethe);   // true → ajoute la classe, false → la retire
+      refreshMap(true);
+    });
+
+    showTextValue.addEventListener("change", (e) => { 
+      showText = e.target.checked ;
+      document.getElementById("showCommuneTextDetails").classList.toggle('hidden', !showText);   // true → ajoute la classe, false → la retire
+      refreshMap(true);
+    });
+     showTextValueAtMairies.addEventListener("change", (e) => { 
+      showTextAtMairies = e.target.checked ;
+      refreshMap(true);
+    });
+     showPointValueMairies.addEventListener("change", (e) => { 
+      showPointsAtMairies = e.target.checked ;
+      refreshMap(true);
+    });
+    showTextValueEPCI.addEventListener("change", (e) => { 
+      showTextEPCI = e.target.checked ;
+      document.getElementById("showEPCITextDetails").classList.toggle('hidden', !showTextEPCI);   // true → ajoute la classe, false → la retire
+      refreshMap(true);
+    });
+    showPointsValue.addEventListener("change", (e) => { 
+      if (metrique.IndId2 == 0) {
+        alert("Il faut définir un indicateur dans la métrique avant de l'afficher (colonne IndicateurPtCommunes)")
+        e.target.checked = false
+      } else {
+        showPoints = e.target.checked ;
+        document.getElementById("showCommunePointDetails").classList.toggle('hidden', !showPoints);   // true → ajoute la classe, false → la retire
+        refreshMap(true);
+      }
+    });
+    showPointsValueMairies.addEventListener("change", (e) => { 
+      showPointsMairies = e.target.checked ;
+      document.getElementById("showMairiePointDetails").classList.toggle('hidden', !showPointsMairies);   // true → ajoute la classe, false → la retire
+      refreshMap(true);
+    });
+    showPointsValueEPCI.addEventListener("change", (e) => { 
+      if (metrique.IndId3 == 0) {
+        alert("Il faut définir un indicateur dans la métrique avant de l'afficher (colonne IndicateurPtEPCI)")
+        e.target.checked = false
+      } else {
+        showPointsEPCI = e.target.checked ;
+        document.getElementById("showEPCIPointDetails").classList.toggle('hidden', !showPointsEPCI);   // true → ajoute la classe, false → la retire
+        refreshMap(true);
+      }
+    });
+    showGeoSwitch.addEventListener("change", (e) => { 
+      showGeo = e.target.checked ;
+      refreshMap(true);
+    });
+  fontSizeSlider.addEventListener("input", (e) => {
+      textSize = Number(e.target.value);
+      fontSizeValue.textContent = textSize;
+      refreshMap(true);
+    });
+  textColorPicker.addEventListener("input", (e) => {
+      textColor = e.target.value;
+      refreshMap(true);
+    });
+  fontSizeSliderEPCI.addEventListener("input", (e) => {
+      textSizeEPCI = Number(e.target.value);
+      fontSizeValueEPCI.textContent = textSizeEPCI;
+      refreshMap(true);
+    });
+  textColorPickerEPCI.addEventListener("input", (e) => {
+      textColorEPCI = e.target.value;
+      refreshMap(true);
+    });
+  lineColorPicker.addEventListener("input", (e) => {
+      lineColor = e.target.value;
+      refreshMap(true);
+    });
+  lineWidthSlider.addEventListener("input", (e) => {
+      lineWidth = Number(e.target.value);
+      lineWidthValue.textContent = lineWidth;
+      refreshMap(true);
+    });
+  pointColorPicker.addEventListener("input", (e) => {
+      pointColor = e.target.value;
+      refreshMap(true);
+    });
+  pointColorPickerMairies.addEventListener("input", (e) => {
+      pointColorMairies = e.target.value;
+      refreshMap(true);
+    });
+  pointColorPickerEPCI.addEventListener("input", (e) => {
+      pointColorEPCI = e.target.value;
+      refreshMap(true);
+    });
+  showHoverInfoValue.addEventListener("input", (e) => {
+      showHoverInfo = e.target.checked;
+      refreshMap(true);
+    });
+  showMapSwitch.addEventListener("input", (e) => {
+      showMap = e.target.checked;
+      refreshMap(true);
+    });
+  DGOMMapSwitch.addEventListener("input", (e) => {
+      DGOMMap = e.target.checked;
+      refreshMap(true);
+    });
+  pointSizeSlider.addEventListener("input", (e) => {
+      pointSize = Number(e.target.value);
+      pointSizeValue.textContent = pointSize;
+      refreshMap(true);
+    });
+  pointSizeSliderMairies.addEventListener("input", (e) => {
+      pointSizeMairies = Number(e.target.value);
+      pointSizeValueMairies.textContent = pointSizeMairies;
+      refreshMap(true);
+    });
+  pointSizeSliderEPCI.addEventListener("input", (e) => {
+      pointSizeEPCI = Number(e.target.value);
+      pointSizeValueEPCI.textContent = pointSizeEPCI;
+      refreshMap(true);
+    });
+}
+
+async function refreshMap(sidePanel) {  
+  territoire = document.getElementById("territoireSelect").value;
+  //console.log("territoire :" + territoire)
+  const geoRow = territoireRows.find(r => r.territoire === territoire);
+  //console.log(geoRow)
+  if (!geoRow) {
+    document.getElementById("info").innerHTML = "problème à la récupération du territoire visé, faites un rafraîchissement de la page"
+    Plotly.purge('chart');
+    return;
+  }
+  console.log("Refreshmap : ", dataRecords)
+  let recordsTerr 
+  if (geoRow.estFranceAll ) {
+    franceAll = true ;
+    recordsTerr = dataRecords
+  } else if (geoRow.code_insee == '978-977' ) {
+    recordsTerr = dataRecords.filter(r => r.territoire === stMartinId || r.territoire === stBarthId);
+  } else {
+    recordsTerr = dataRecords.filter(r => r.territoire === geoRow.territoireId);
+  }
+  console.log("TERRITOIRE : ", geoRow.territoireId)
+  console.log("recordsTerr : ", recordsTerr)
+  if (recordsTerr.length == 0) {
+    document.getElementById("info").innerHTML = "Pas de données à afficher : il faut qu'il y ait des données pour le couple territoire/métrique";
+    Plotly.purge('chart');
+    return
+  }
+
+
+  if (!sidePanel) {
+    await initMetrique();
+  }
+  document.getElementById("info").innerHTML = "";
+  document.getElementById("titre").innerHTML =  geoRow.libelle + " - " + metriqueNom;
+
+  const fmt = new Intl.NumberFormat('fr-FR');   // → utilise «  » (espace insécable) entre les groupes
+  const latCentreCarte = DGOMMap ? (geoRow.latCentreCarteDGOM ? geoRow.latCentreCarteDGOM : geoRow.latCentreCarte) : geoRow.latCentreCarte;
+  const longCentreCarte = DGOMMap ? (geoRow.longCentreCarteDGOM ? geoRow.longCentreCarteDGOM : geoRow.longCentreCarte) : geoRow.longCentreCarte;  
+  const zoomCarte = DGOMMap ? (geoRow.zoomCarteDGOM ? geoRow.zoomCarteDGOM : geoRow.zoomCarte) : geoRow.zoomCarte ;   
+
+  const geoJsonDGOMSafe = geoRow.geoJsonDGOM ? geoRow.geoJsonDGOM : geoRow.geoJson
+  let geoJsonCell
+  if (franceAll) { //France entière => carte DGOM
+    geoJsonCell = geoRow.geoJson
+    DGOMMapSwitch.checked = true;
+    DGOMMap = true ;
+    syncShowMap();
+  } else {
+    geoJsonCell = DGOMMap ? geoJsonDGOMSafe : geoRow.geoJson ; 
+  }
+
+  const geojson = await loadGeoJson(geoJsonCell);
+  delete geojson.crs
+  let cleanedGeojson = geojson;
+  if (validateGeoJSON(geojson).length > 0) {
+    cleanedGeojson = fixGeoJSON(geojson);
+    validateGeoJSON(cleanedGeojson)
+  } 
+  let records1 = null
+  let records2 = null
+  let records3 = null
+  if (metrique.IndId1) {
+    records1 = recordsTerr.filter(r => Number(r.Indicateur) === Number(metrique.IndId1))
+  } 
+  if (metrique.IndId2) {
+    records2 = recordsTerr.filter(r => (Number(r.Indicateur) === Number(metrique.IndId2)) && (r.porteeValeur === 'Commune'))  } 
+  if (metrique.IndId3) {
+    records3 = recordsTerr.filter(r => (Number(r.Indicateur) === Number(metrique.IndId3)) && (r.porteeValeur === 'EPCI'))
+  } 
+
+  console.log("records1 : " + metrique.IndId1)
+  console.log("records1", records1)
+  console.log("records2 : " + metrique.IndId2)
+  console.log("records2", records2)
+  console.log("records3 : " + metrique.IndId3)
+  console.log("records3", records3)
+ 
+  const colorscale = metriqueCouleurCat ? buildColorscale(metriqueCouleurCat.split(',').length) : metriqueType; 
+
+  const traces = [];     
+  let standard = metriqueType !== "Seuils" && metriqueType !== "Categorie"
+  let colorbarConfig
+  if (standard) { 
+    const titleText = titreLegende ? titreLegende : (metriqueNom || "");
+    
+    // Configuration de la colorbar dans la trace de votre choroplèthe Plotly
+    // Note : appliquez cette configuration à la trace de votre choroplèthe (ex: traceChoroplethe)
+   colorbarConfig = {
+      title: {
+        text: `<b>${titleText}</b>`,
+        side: "top", // Place le titre juste au-dessus de la barre
+        font: {
+          family: "Marianne, Arial, sans-serif",
+          size: 12,
+          color: "#08306B"
+        }
+      },
+      thickness: 15,
+      len: 0.6, // Hauteur de la barre (60% de la hauteur de la carte)
+      x: 0.90,  // Positionnement à droite
+      y: 0.6,
+      ticklen: 5,
+      tickformat: ",d",
+      tickcolor: "#FFFFFF",
+    };
+  }
+
+  // Couche choroplethe fond (communes sans data)
+      // 1. On trouve les codes INSEE du territoire qui N'ONT PAS de données dans records
+    const codesAvecData = new Set(records1.map(r => String(r.Code_Insee)));
+    const codesTerritoireSansData = geoRow.codes_insee_communes.filter(code => {
+      if (typeof code !== 'number' && typeof code !== 'string') return false;
+      return !codesAvecData.has(String(code));
+    });
+
+    if (geoRow.code_insee == '978-977' || geoRow.estFranceAll ) { //mettre en sable Sint Maarten
+      const couleurTerre  = '#e0e0c2'
+      let stMarteensChoropleth =  {
+        type: 'choroplethmapbox',
+        geojson: cleanedGeojson,
+        locations: ['sintMaarten'], // Uniquement les communes vides
+        featureidkey: 'properties.code_insee',
+        // Pour forcer TOUT le fond en gris uniforme :
+        // On définit une échelle où le minimum (0) et le maximum (1) renvoient du gris
+        colorscale: [
+          [0, couleurTerre],
+          [1, couleurTerre]
+        ],
+        z: [0],
+        
+        showscale: false,
+        hoverinfo: 'skip',
+        marker: {
+          line: {
+            color: lineColor,
+            width: lineWidth / 10
+          }
+        }
+      };
+      traces.push(stMarteensChoropleth);
+      
+    }
+
+    if (showChoroplethe && codesTerritoireSansData.length > 2) { //mettre en gris les communes sans data de la carte
+      let fondChoropleth = {
+        type: 'choroplethmapbox',
+        geojson: cleanedGeojson,
+        locations: codesTerritoireSansData, // Uniquement les communes vides
+        featureidkey: 'properties.code_insee',
+        
+        // Pour forcer TOUT le fond en gris uniforme :
+        // On définit une échelle où le minimum (0) et le maximum (1) renvoient du gris
+        colorscale: [
+          [0, couleurFond],
+          [1, couleurFond]
+        ],
+        z: Array.from({ length: codesTerritoireSansData.length }, () => 0),
+        
+        showscale: false,
+        hoverinfo: 'skip',
+        marker: {
+          line: {
+            color: lineColor,
+            width: lineWidth / 10
+          }
+        }
+      };
+      traces.push(fondChoropleth);
+    }
+  
+  // --- COUCHES CHOROPLETHE (MAPBOX) ---
+  if (showChoroplethe) {
+    let baseChoropleth = {
+    type: 'choroplethmapbox', // Changement ici
+    geojson: cleanedGeojson,
+    locations: records1.map(r => String(r.Code_Insee)),
+    featureidkey: 'properties.code_insee',
+    colorscale: colorscale,
+    colorbar: standard ? colorbarConfig : false,
+    showscale: standard ? true : false,
+    zmin: 1,  
+    zmax: metriqueCouleurCat.split(',').length,
+    showscale: false,
+    hoverinfo: showHoverInfo ? 'text' : 'skip',
+    text: records1.map(r => `${r.NomCommune} : ${fmt.format(r.Valeur)}`),
+    marker: {
+      line: {
+        color: lineColor,
+        width: lineWidth/10
+        }
+      }
+    };
+  
+    //console.log('metriqueType', metriqueType)
+    if (metriqueType === "Categorie") {
+      baseChoropleth.z = records1.map(r => Number(r.Valeur));
+      traces.push(baseChoropleth);
+    } else if (metriqueType === "Seuils") {
+      baseChoropleth.z = records1.map(r => {
+        const v = Number(r.Valeur);
+        if (v < metriqueSeuil1) return 1;
+        if (v <= metriqueSeuil2) return 2;
+        if (v <= metriqueSeuil3) return 3;
+        if (v <= metriqueSeuil4) return 4;
+        return 5;
+      });
+      traces.push(baseChoropleth);
+    } else {
+      baseChoropleth.z = records1.map(r => {
+        const v = Number(r.Valeur);
+        return v;
+      });
+      baseChoropleth.colorscale = metriqueType;
+      baseChoropleth.showscale = true;
+      traces.push(baseChoropleth);
+    }
+  }
+  
+
+  // --- COUCHE POINTS COMMUNES (MAPBOX) ---
+  if (showPoints && records2 && geoRow.estFranceAll != "V" ) {
+    const uniqueRecords =[
+      ...new Map(records2.map(r => [`${r.lat}|${r.long}`, r])).values()
+    ];
+    let maxValue;
+    let markerSizes;
+    maxValue = Math.max(...uniqueRecords.map(r => Number(r.Valeur)));
+    markerSizes = uniqueRecords.map(r =>
+    Math.sqrt(Number(r.Valeur) / maxValue) * 40 * pointSize / 3 );
+    
+    traces.push({
+      type: 'scattermapbox',
+      lon:  franceAll ? uniqueRecords.map(r => Number(r.longDGOM2)) : showPointsAtMairies ? (DGOMMap ? uniqueRecords.map(r => Number(r.longMairieDGOM)) : uniqueRecords.map(r => Number(r.longMairie)) ) : (DGOMMap ? uniqueRecords.map(r => Number(r.longDGOM)) : uniqueRecords.map(r => Number(r.long)) ),
+      lat: franceAll ? uniqueRecords.map(r => Number(r.latDGOM2)) : showPointsAtMairies ? (DGOMMap ? uniqueRecords.map(r => Number(r.latMairieDGOM)) : uniqueRecords.map(r => Number(r.latMairie)) ) : (DGOMMap ? uniqueRecords.map(r => Number(r.latDGOM)) : uniqueRecords.map(r => Number(r.lat)) ),
+      mode: 'markers',
+      showlegend: false, 
+      marker: {
+        size: markerSizes,
+        color: pointColor,
+        opacity: 0.7,
+        line: { width: 1, color: 'white' } 
+      },
+      text: uniqueRecords.map(r => `${r.NomCommune}<br>${textPointsUnit} : ${fmt.format(r.Valeur)}`),
+      hovertemplate: '%{text}<extra></extra>'
+    });
+  }
+
+  // --- COUCHE POINTS Mairie  ---
+  if (showPointsMairies && !franceAll) {    
+    const uniqueRecords = [
+      ...new Map(recordsTerr.map(r => [`${r.lat}|${r.long}`, r])).values()
+    ];
+    traces.push({
+      type: 'scattermapbox', 
+      lon: DGOMMap ? uniqueRecords.map(r => Number(r.longMairieDGOM)) : uniqueRecords.map(r => Number(r.longMairie)),
+      lat: DGOMMap ? uniqueRecords.map(r => Number(r.latMairieDGOM)) : uniqueRecords.map(r => Number(r.latMairie)),
+      mode: 'markers',
+      showlegend: false, 
+      marker: {
+        size: pointSizeMairies * 5,
+        color: pointColorMairies,
+        opacity: 1,
+        line: { width: 1, color: 'white' } // Note : Mapbox gère parfois mal les contours de markers natifs, l'alternative est de doubler la trace
+      },
+      hoverinfo: 'skip'
+    });
+  }
+
+  // --- COUCHE POINTS EPCI (MAPBOX) ---
+  if (showPointsEPCI && records3 && geoRow.estFranceAll != "V" ) {
+    let maxValueEPCI;
+    let markerSizesEPCI;
+    const uniqueRecords = [
+      ...new Map(records3.map(r => [`${r.lat}|${r.long}`, r])).values()
+    ];
+    maxValueEPCI = Math.max(...records3.map(r => Number(r.Valeur)));
+    markerSizesEPCI  = uniqueRecords.map(r =>
+    Math.sqrt(Number(r.Valeur) / maxValueEPCI) * 40 * pointSizeEPCI / 3 );
+    
+    traces.push({
+      type: 'scattermapbox', // Changement ici
+      lon: franceAll ? uniqueRecords.map(r => Number(r.longDGOM2)) : DGOMMap ? uniqueRecords.map(r => Number(r.longDGOM)) : uniqueRecords.map(r => Number(r.long)),
+      lat: franceAll ? uniqueRecords.map(r => Number(r.latDGOM2)) : DGOMMap ?  uniqueRecords.map(r => Number(r.latDGOM)) : uniqueRecords.map(r => Number(r.lat)),
+      mode: 'markers',
+      showlegend: false, 
+      marker: {
+        size: markerSizesEPCI,
+        color: pointColorEPCI,
+        opacity: 0.7
+      },
+      // Correction ici : uniqueRecords au lieu de records pour éviter le décalage de taille/texte
+      text: uniqueRecords.map(r => `${r.NomEPCI}<br>${textPointsUnitEPCI} : ${fmt.format(r.Valeur)}`),
+      hovertemplate: '%{text}<extra></extra>'
+    });
+  }
+
+  // --- COUCHE TEXTE COMMUNES (MAPBOX) ---
+  if (showText && geoRow.estFranceAll != "V") {    
+    const uniqueRecords = [
+      ...new Map(recordsTerr.map(r => [`${r.lat}|${r.long}`, r])).values()
+    ];
+    traces.push({
+      type: 'scattermapbox', // Changement ici
+      lon: franceAll ? uniqueRecords.map(r => Number(r.longDGOM2)) : showTextAtMairies ? (DGOMMap ? uniqueRecords.map(r => Number(r.longMairieDGOM)) : uniqueRecords.map(r => Number(r.longMairie))) : (DGOMMap ? uniqueRecords.map(r => Number(r.longDGOM)) : uniqueRecords.map(r => Number(r.long))),
+      lat: franceAll ? uniqueRecords.map(r => Number(r.latDGOM2)) : showTextAtMairies ? (DGOMMap ? uniqueRecords.map(r => Number(r.latMairieDGOM)) : uniqueRecords.map(r => Number(r.latMairie))) : (DGOMMap ? uniqueRecords.map(r => Number(r.latDGOM)) : uniqueRecords.map(r => Number(r.lat))),
+      mode: 'text',
+      text: uniqueRecords.map(r => r.NomCommune),
+      showlegend: false, 
+      textfont: {
+        size: textSize,
+        color: textColor
+      },
+      hoverinfo: 'skip',
+    });
+  }
+
+ 
+
+  // --- COUCHE TEXTE EPCI (MAPBOX) ---
+  if (showTextEPCI && geoRow.estFranceAll != "V") {
+    const seen = new Set();
+    const uniqueRecords = recordsTerr.filter(r => {
+      if (seen.has(r.NomEPCI)) return false; // Correction : NomEPCI pour filtrer les doublons d'EPCI, pas Nom de commune
+      seen.add(r.NomEPCI);
+      return true;
+    });
+    traces.push({
+      type: 'scattermapbox', // Changement ici
+      lon:  franceAll ? uniqueRecords.map(r => Number(r.longEPCIDGOM2)) : DGOMMap ? uniqueRecords.map(r => Number(r.longEPCIDGOM)) : uniqueRecords.map(r => Number(r.longEPCI)),
+      lat: franceAll ? uniqueRecords.map(r => Number(r.latEPCIDGOM2)) : DGOMMap ? uniqueRecords.map(r => Number(r.latEPCIDGOM)) : uniqueRecords.map(r => Number(r.latEPCI)),
+      mode: 'text',
+      text: uniqueRecords.map(r => r.NomEPCI),
+      showlegend: false, 
+      textfont: {
+        size: textSizeEPCI,
+        color: textColorEPCI
+      },
+      hoverinfo: 'skip',
+    });
+  }
+
+   // --- COUCHE Géographie (nom des îles) ---
+  if (showGeo && !franceAll) {
+    let uniqueRecords = [] 
+    if (DGOMMap) {
+        uniqueRecords = [
+        ...new Map(recordsTerr.map(r => [`${r.latGeoDGOM}|${r.longGeoDGOM}`, r])).values()
+      ];
+    } else {
+      uniqueRecords = [
+        ...new Map(recordsTerr.map(r => [`${r.latGeo}|${r.longGeo}`, r])).values()
+      ];
+    }
+    const unique = uniqueRecords.filter(item => item.latGeo !== "0" && item.latGeo !== 0)
+    const hover = geoRow.code_insee == '978-977' ? '%{text}' : null
+    
+    let geoTrace = {
+      type: 'scattermapbox', // Changement ici
+      lon: franceAll ? unique.map(r => Number(r.longGeoDGOM2)) : DGOMMap ? unique.map(r => Number(r.longGeoDGOM)) : unique.map(r => Number(r.longGeo)),
+      lat: franceAll ? unique.map(r => Number(r.latGeoDGOM2)) : DGOMMap ? unique.map(r => Number(r.latGeoDGOM)) : unique.map(r => Number(r.latGeo)),
+      mode: 'text',
+      text: unique.map(r => r.nomGeo),
+      showlegend: false, 
+      textfont: {
+        size: 16,
+        color: "#08306B"
+        }     
+      }
+      //on ne montre le nom au survol que pour Sint Maarten (drapeau)
+      geoRow.code_insee == '978-977' ? geoTrace.hovertemplate= '%{text}<extra></extra>' : geoTrace.hoverinfo = 'skip'
+      traces.push(geoTrace)
+  }
+
+
+  // --- COUCHE LIGNE DE SÉPARATION DEPUIS LE GEOJSON ---
+// On cherche l'entité "ligne" dans les features du GeoJSON
+
+  const config = {
+    displayModeBar: false,
+    scrollZoom: true, // IMPORTANT : Libère le zoom avec la molette de la souris / trackpad
+    responsive: true
+  };
+
+  const layout = {
+    dragmode: "pan",
+    mapbox: {
+      style: showMap ? "open-street-map" : "white-bg",
+      center: { 
+        lat: latCentreCarte, 
+        lon: longCentreCarte 
+      },
+      zoom: zoomCarte
+    },
+    margin: { l: 0, r: 0, t: 0, b: 0 },
+    separators: ". "
+  };
+
+  // Enregistrement du territoire courant pour le prochain clic/refresh
+  dernierTerritoireAffiche = territoire;
+  console.log("traces", traces)
+  await buildLegend(records1, codesTerritoireSansData.length);
+  // 1. On utilise .filter() pour récupérer TOUTES les features de type LineString (renvoie un tableau)
+const featuresLignes = cleanedGeojson.features.filter(f => f.geometry.type === "LineString");
+
+// 2. On parcourt le tableau de lignes avec un .forEach()
+featuresLignes.forEach((featureLigne, index) => {
+      // Extraction des coordonnées pour la ligne en cours
+      const lonsLigne = featureLigne.geometry.coordinates.map(coord => coord[0]);
+      const latsLigne = featureLigne.geometry.coordinates.map(coord => coord[1]);
+      
+      // On ajoute une trace unique pour cette ligne dans le tableau `traces`
+      traces.push({
+        type: 'scattermapbox',
+        mode: 'lines',
+        lon: lonsLigne,
+        lat: latsLigne,
+        showlegend: false,
+        hoverinfo: 'skip',
+        line: {
+          color: '#c0c0c0', // Couleur grise
+          width: 1          // Épaisseur
+        }
+      });
+    });
+
+  // NOM DES TERRITOIRES (France entière) ou pas si showgeo décoché
+  if (franceAll && showGeo) {
+    const territoiresAffiches = territoireRows.filter(r => r.dansFranceAll === true)
+
+    territoiresAffiches.forEach(r => {
+      traces.push({
+        type: 'scattermapbox',
+        lon: geoRow.estFranceAll == "V" ? [Number(r.longDGOM2v)] : [Number(r.longDGOM2)],
+        lat: geoRow.estFranceAll == "V" ? [Number(r.latDGOM2v)] : [Number(r.latDGOM2)],
+        mode: 'text',
+        text: [r.libelle],
+        showlegend: false, 
+        textfont: {
+          size: Number(r.tailleLibelle),       
+          color: r.couleurLibelle,          
+        },
+        hoverinfo: 'skip',
+      });
+    });
+  }
+  Plotly.react('chart', traces, layout, config);
+
+}
+
+function applySavedValue() {
+  if (!pendingSelectedValue) return;
+
+  select.value = pendingSelectedValue;
+}
+
+grist.onRecord(async (record) => {
+  // Sécurité : si aucun enregistrement n'est sélectionné
+  if (!record) return;
+  metrique = record
+  //console.log("metrique", metrique)
+  try {
+    // On récupère toute la table "données"
+    const donneesTable = await grist.docApi.fetchTable('Donnees');
+
+    // Reconstruit les lignes sous forme de tableau d'objets
+    const nbRows = donneesTable.id.length;
+    const rows = [];
+    for (let i = 0; i < nbRows; i++) {
+      const row = {};
+      for (const col of Object.keys(donneesTable)) {
+        row[col] = donneesTable[col][i];
+      }
+      rows.push(row);
+    }
+   // console.log("rows", rows)
+    // Filtre : ne garde que les données dont la liste de métriques contient l'id sélectionné
+    dataRecords = rows.filter(r => {
+      const metriquesCol = r.Metriques; 
+      const ids = Array.isArray(metriquesCol) ? metriquesCol.filter(v => typeof v === 'number') : [];
+      return ids.includes(metrique.id);
+    });
+     //console.log("dataRecords", dataRecords)
+
+    // ==========================================
+    // LANCEMENT DES FONCTIONS APRÈS RÉCUPÉRATION
+    // ==========================================
+    // On utilise 'await' au cas où init() ou refreshMap() font des opérations asynchrones (ex: charger Leaflet, appeler une API...)
+    if (typeof init === "function") {
+      await init(); 
+    }
+    
+    if (typeof refreshMap === "function") {
+      await refreshMap();
+    }
+
+  } catch (err) {
+    console.error("Erreur lors du traitement des données Grist :", err);
+  }
+});
+
+grist.onOptions((options, interaction) => {
+  const savedValue = options?.selectedView;
+  if (savedValue) {
+    // Mettre à jour l'état du dropdown dans l'interface
+    pendingSelectedValue = savedValue;
+    // si le select existe déjà rempli, on applique
+    if (select.options.length > 0) {
+      applySavedValue();
+    }
+  }
+});
+
+let legendVersion = 0;
+
+async function buildLegend(records, unknown) {
+  const myVersion = ++legendVersion;
+  const legendDiv = document.getElementById("legend");
+  const graphDiv = document.getElementById("graph");
+
+  // Chargement asynchrone AVANT toute modification du DOM
+  let cats = [];
+  if (metriqueType === "Seuils") {
+    const categ = await grist.docApi.fetchTable('Categories');
+    for (let i = 0; i < categ.id.length; i++) {
+      const row = {};
+      for (const col of Object.keys(categ)) row[col] = categ[col][i];
+      cats.push(row);
+    }
+    cats = cats.filter(r => r.metrique === metrique.id);
+  }
+
+  // Une exécution plus récente a démarré : on abandonne
+  if (myVersion !== legendVersion) return;
+
+  // Nettoyage complet des deux conteneurs
+  legendDiv.innerHTML = "";
+  document.querySelectorAll('#floatDiv').forEach(el => el.remove());
+
+  const standard = metriqueType !== "Seuils" && metriqueType !== "Categorie";
+
+  // Helper pour les points
+  const addPointItems = (container) => {
+    if (showPoints) {
+      const item = document.createElement("div");
+      item.className = "legend-item";
+      item.innerHTML = `
+        <div class="legend-point" style="background:${pointColor}"></div>
+        <span class="legend-text">${textPointsUnit}</span>`;
+      container.appendChild(item);
+    }
+    if (showPointsEPCI) {
+      const item = document.createElement("div");
+      item.className = "legend-item";
+      item.innerHTML = `
+        <div class="legend-point" style="background:${pointColorEPCI}"></div>
+        <span class="legend-text">${textPointsUnitEPCI}</span>`;
+      container.appendChild(item);
+    }
+  };
+
+  if (standard) {
+    legendDiv.classList.add("hidden");
+    const floatDiv = document.createElement("div");
+    floatDiv.className = "legend-point-floating";
+    floatDiv.id = "floatDiv";
+    graphDiv.appendChild(floatDiv);
+    addPointItems(floatDiv);
+    return;
+  }
+
+  // Seuils / Catégorie
+  legendDiv.classList.remove("hidden");
+
+  if (titreLegende) {
+    const titleEl = document.createElement("div");
+    titleEl.className = "legend-titre";
+    titleEl.textContent = titreLegende;
+    legendDiv.appendChild(titleEl);
+  }
+
+  const noms = metriqueNomCat.split(',');
+  const colors = metriqueCouleurCat.split(',');
+  const liste = document.createElement("div");
+  liste.className = "legend-list";
+  legendDiv.appendChild(liste);
+
+  if (metriqueType === "Categorie") {
+    const categories = [...new Set(records.map(r => Number(r.Valeur)))].sort((a, b) => a - b);
+    categories.forEach(cat => {
+      const color = colors[cat - 1];
+      const label = EPCIestLaLegende
+        ? (records.find(r => Number(r.Valeur) == cat)?.NomEPCI || cat)
+        : noms[cat - 1];
+      const item = document.createElement("div");
+      item.className = "legend-item";
+      item.innerHTML = `
+        <div class="legend-color" style="background:${color}"></div>
+        <span class="legend-text">${label}</span>`;
+      liste.appendChild(item);
+    });
+  } else { // Seuils
+    cats.forEach(cat => {
+      const item = document.createElement("div");
+      item.className = "legend-item";
+      item.innerHTML = `
+        <div class="legend-color" style="background:${cat.code}"></div>
+        <span class="legend-text">${cat.nom}</span>`;
+      liste.appendChild(item);
+    });
+  }
+
+  if (unknown > 2) {
+    const item = document.createElement("div");
+    item.className = "legend-item";
+    item.innerHTML = `
+      <div class="legend-color" style="background:${couleurFond}"></div>
+      <span class="legend-text">Absence de données</span>`;
+    liste.appendChild(item);
+  }
+
+  addPointItems(legendDiv);
+}
+
+function buildColorscale(nbCat) { 
+  const colors = metriqueCouleurCat.split(',');  
+  const scale = []; 
+  //console.log('metriqueType',metriqueType)
+  //console.log('list',liste)
+  if (metriqueType === "Seuils") { 
+    const n=nbCat
+    for (let i = 0; i < n; i++) {
+      const start = i / n;
+      const end = (i + 1) / n;
+      scale.push([start, colors[i]]);
+      scale.push([end, colors[i]]);
+    }
+    return scale; 
+  }
+  if (metriqueType === "Categorie") {
+    const n = nbCat ; // liste.length; 
+    for (let i = 0; i < n; i++) {
+      const start = i / n;
+      const end = (i + 1) / n;
+
+      scale.push([start, colors[i]]);
+      scale.push([end, colors[i]]);
+    }
+    return scale; 
+  }
+  
+}
+
+function downloadImage(dataUrl, filename) {
+  const a = document.createElement("a");
+  a.href = dataUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
+async function saveMetricOptions() {
+
+  if (!metrique.id) {
+    alert("Aucune métrique sélectionnée");
+    return;
+  }
+
+  try {
+
+    const table = grist.getTable("Metriques");
+    await table.update({
+      id: metrique.id,
+      fields: {
+        AfficherChoroplethe: showChoroplethe,
+        AfficherNomCommunes: showText,
+        AfficherNomCommunesALaMairie: showTextAtMairies,
+        AfficherNomEPCI: showTextEPCI,
+        AfficherPointsCommunes: showPoints,   
+        AfficherPointCommuneALaMairie: showPointsAtMairies,
+        AfficherPointsMairies: showPointsMairies,   
+        AfficherPointsEPCI: showPointsEPCI,
+        TailleTexteCommunes: textSize,
+        CouleurTexteCommunes: textColor,
+        TaillePointCommunes: pointSize,
+        CouleurPointCommunes: pointColor,
+        TaillePointMairies: pointSizeMairies,
+        CouleurPointMairies: pointColorMairies,
+        TailleTexteEPCI: textSizeEPCI,
+        CouleurTexteEPCI: textColorEPCI,
+        TaillePointEPCI: pointSizeEPCI,
+        CouleurPointEPCI: pointColorEPCI,
+        CouleurLigne: lineColor,
+        EpaisseurLigne: lineWidth,
+        SurvolCarte: showHoverInfo,
+        MontrerLeFond: showMap,
+        CarteDGOM: DGOMMap,
+        AfficherGeographie: showGeo
+      }
+    });
+
+    alert("Options enregistrées dans la métrique");
+
+  } catch(err) {
+
+    console.error(err);
+    alert("Erreur lors de l'enregistrement");
+  }
+}
+
+
+async function getUtilisateur() {
+    let utilisateurs = await grist.docApi.fetchTable("Utilisateurs");
+    // Trouver le territoire et les opérations de l'utilisateur connecté
+      utilisateurs.id.forEach((id, i) => {        
+          if (utilisateurs['Moi'][i] === true) {
+            entiteId = utilisateurs['Entite'][i];
+            role = utilisateurs['Role'][i];
+            return 1;
+          }
+      });
+      
+      return 0
+}
+function validateGeoJSON(fc) {
+  const errors = [];
+
+  fc.features.forEach((feature, index) => {
+    const result = validateFeature(feature);
+    if (!result.valid) {
+      errors.push({
+        feature: index,
+        ...result
+      });
+    }
+    
+  });
+  return errors;
+}
+
+function cleanGeoJSON(fc) {
+  return {
+    ...fc,
+    features: fc.features.map(feature => {
+      if (!feature.geometry) return feature;
+      
+      if (feature.geometry.type === 'Polygon') {
+        return {
+          ...feature,
+          geometry: {
+            ...feature.geometry,
+            // Garder uniquement le premier ring (contour extérieur)
+            coordinates: [feature.geometry.coordinates[0]]
+          }
+        };
+      }
+      
+      if (feature.geometry.type === 'MultiPolygon') {
+        return {
+          ...feature,
+          geometry: {
+            ...feature.geometry,
+            coordinates: feature.geometry.coordinates.map(polygon => [polygon[0]])
+          }
+        };
+      }
+      
+      return feature;
+    })
+  };
+}
+
+function ringArea(coords) {
+  let area = 0;
+  for (let i = 0; i < coords.length - 1; i++) {
+    area += (coords[i][0] * coords[i+1][1]) - (coords[i+1][0] * coords[i][1]);
+  }
+  return area / 2;
+}
+
+function fixPolygonWindings(coordinates) {
+  return coordinates.map((ring, index) => {
+    const area = ringArea(ring);
+    if (index === 0 && area < 0) return [...ring].reverse(); // extérieur = CCW
+    if (index > 0 && area > 0) return [...ring].reverse();   // trou = CW
+    return ring;
+  });
+}
+
+function fixGeoJSON(fc) {
+  return {
+    ...fc,
+    features: fc.features.map(feature => {
+      if (!feature.geometry) return feature;
+
+      if (feature.geometry.type === 'Polygon') {
+        return {
+          ...feature,
+          geometry: {
+            ...feature.geometry,
+            coordinates: fixPolygonWindings(feature.geometry.coordinates)
+          }
+        };
+      }
+
+      if (feature.geometry.type === 'MultiPolygon') {
+        return {
+          ...feature,
+          geometry: {
+            ...feature.geometry,
+            coordinates: feature.geometry.coordinates.map(fixPolygonWindings)
+          }
+        };
+      }
+
+      return feature;
+    })
+  };
+}
+
+
+function validateFeature(feature) {
+  try {
+    const reader = new jsts.io.GeoJSONReader();
+    const geom = reader.read(feature.geometry);
+
+    const validator = new jsts.operation.valid.IsValidOp(geom);
+
+    const error = validator.getValidationError();
+
+    if (error) {
+      return {
+        valid: false,
+        message: error.getMessage(),
+        coordinate: error.getCoordinate()
+      };
+    }
+
+    return { valid: true };
+
+  } catch (e) {
+    return {
+      valid: false,
+      message: e.message
+    };
+  }
+}
+
+function syncShowMap() {
+  if (DGOMMapSwitch.checked) {
+    showMapSwitch.checked = false;   // on décoche
+    showMap = false;
+    showMapSwitch.disabled = true;   // on désactive l’interaction
+  } else {
+    showMapSwitch.disabled = false;  // on réactive l’interaction
+    // le statut de showMap (coché / décoché) est conservé tel qu’il était
+  }
+}
+
+document
+  .getElementById("saveMetricBtn")
+  .addEventListener("click", saveMetricOptions);
+
+</script>
+
+</body>
+</html>
